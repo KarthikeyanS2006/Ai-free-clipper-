@@ -1,0 +1,74 @@
+name: 3. Publish Clips to YouTube / Instagram
+
+on:
+  workflow_dispatch:
+    inputs:
+      clips_tag:
+        description: "Release tag containing the generated clips"
+        required: true
+        default: "clips-output"
+        type: string
+      clip_file:
+        description: "Specific .mp4 filename (or 'all' to publish all clips)"
+        required: true
+        default: "all"
+        type: string
+      platform:
+        description: "Where to upload"
+        required: true
+        default: "youtube"
+        type: choice
+        options:
+          - youtube
+          - instagram
+          - both
+      title:
+        description: "Title / caption prefix for the post"
+        required: true
+        default: "Highlight Clip"
+        type: string
+      description:
+        description: "Description / hashtags"
+        required: false
+        default: "#Shorts #Reels"
+        type: string
+      privacy:
+        description: "YouTube privacy status"
+        required: true
+        default: "private"
+        type: choice
+        options:
+          - private
+          - unlisted
+          - public
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Python dependencies
+        run: |
+          pip install --upgrade requests google-api-python-client google-auth-oauthlib
+
+      - name: Publish clips
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CLIPS_TAG: ${{ inputs.clips_tag }}
+          CLIP_FILE: ${{ inputs.clip_file }}
+          PLATFORM: ${{ inputs.platform }}
+          POST_TITLE: ${{ inputs.title }}
+          POST_DESCRIPTION: ${{ inputs.description }}
+          YOUTUBE_PRIVACY: ${{ inputs.privacy }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+        run: python3 .github/scripts/publish_social.py

@@ -1,0 +1,7 @@
+# Downloaded videos, caches, and generated outputs
+FREE AI CLIPPER/
+downloads/
+output_clips/
+publish_tmp/
+*.mp4
+*.log

@@ -1,0 +1,159 @@
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import requests
+
+
+def get_release_assets(repo: str, tag: str, token: str) -> list[dict]:
+    resp = requests.get(
+        f"https://api.github.com/repos/{repo}/releases/tags/{tag}",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return [a for a in resp.json().get("assets", []) if a["name"].endswith(".mp4")]
+
+
+def download_asset(tag: str, name: str, out_dir: Path) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["gh", "release", "download", tag, "--pattern", name, "--dir", str(out_dir), "--clobber"],
+        check=True,
+    )
+    return out_dir / name
+
+
+def upload_youtube(file_path: Path, title: str, description: str, privacy: str) -> None:
+    client_id = os.environ.get("YOUTUBE_CLIENT_ID")
+    client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET")
+    refresh_token = os.environ.get("YOUTUBE_REFRESH_TOKEN")
+    if not (client_id and client_secret and refresh_token):
+        print(
+            "::error::Missing YouTube secrets. Add YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, "
+            "and YOUTUBE_REFRESH_TOKEN in Settings -> Secrets and variables -> Actions."
+        )
+        sys.exit(1)
+
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+    from googleapiclient.http import MediaFileUpload
+
+    creds = Credentials(
+        token=None,
+        refresh_token=refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id,
+        client_secret=client_secret,
+        scopes=["https://www.googleapis.com/auth/youtube.upload"],
+    )
+    youtube = build("youtube", "v3", credentials=creds)
+
+    body = {
+        "snippet": {
+            "title": title[:100],
+            "description": description,
+            "categoryId": "22",
+        },
+        "status": {
+            "privacyStatus": privacy,
+            "selfDeclaredMadeForKids": False,
+        },
+    }
+    media = MediaFileUpload(str(file_path), mimetype="video/mp4", resumable=True)
+    req = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+    response = None
+    while response is None:
+        _, response = req.next_chunk()
+    print(f"Uploaded to YouTube: https://youtube.com/shorts/{response['id']}")
+
+
+def upload_instagram(video_url: str, caption: str) -> None:
+    ig_user_id = os.environ.get("INSTAGRAM_USER_ID")
+    access_token = os.environ.get("INSTAGRAM_ACCESS_TOKEN")
+    if not (ig_user_id and access_token):
+        print(
+            "::error::Missing Instagram secrets. Add INSTAGRAM_USER_ID and "
+            "INSTAGRAM_ACCESS_TOKEN in Settings -> Secrets and variables -> Actions."
+        )
+        sys.exit(1)
+
+    # 1. Create Reel media container
+    create_resp = requests.post(
+        f"https://graph.facebook.com/v21.0/{ig_user_id}/media",
+        data={
+            "media_type": "REELS",
+            "video_url": video_url,
+            "caption": caption,
+            "access_token": access_token,
+        },
+        timeout=60,
+    )
+    create_resp.raise_for_status()
+    creation_id = create_resp.json()["id"]
+    print(f"Created Instagram Reel container: {creation_id}")
+
+    # 2. Wait until processing finishes
+    for _ in range(30):
+        status_resp = requests.get(
+            f"https://graph.facebook.com/v21.0/{creation_id}",
+            params={"fields": "status_code", "access_token": access_token},
+            timeout=30,
+        )
+        status_resp.raise_for_status()
+        status = status_resp.json().get("status_code")
+        print(f"Instagram status: {status}")
+        if status == "FINISHED":
+            break
+        if status == "ERROR":
+            raise RuntimeError(f"Instagram processing failed: {status_resp.text}")
+        time.sleep(10)
+
+    # 3. Publish Reel
+    pub_resp = requests.post(
+        f"https://graph.facebook.com/v21.0/{ig_user_id}/media_publish",
+        data={"creation_id": creation_id, "access_token": access_token},
+        timeout=60,
+    )
+    pub_resp.raise_for_status()
+    print(f"Published Instagram Reel ID: {pub_resp.json().get('id')}")
+
+
+def main() -> None:
+    repo = os.environ["GITHUB_REPOSITORY"]
+    token = os.environ["GH_TOKEN"]
+    tag = os.environ["CLIPS_TAG"]
+    clip_file = os.environ.get("CLIP_FILE", "all").strip()
+    platform = os.environ["PLATFORM"]
+    base_title = os.environ["POST_TITLE"].strip()
+    description = os.environ.get("POST_DESCRIPTION", "").strip()
+    privacy = os.environ.get("YOUTUBE_PRIVACY", "private")
+
+    assets = get_release_assets(repo, tag, token)
+    if clip_file and clip_file.lower() != "all":
+        assets = [a for a in assets if a["name"] == clip_file]
+    if not assets:
+        print(f"::error::No matching .mp4 clips found in release '{tag}'.")
+        sys.exit(1)
+
+    dl_dir = Path("publish_tmp")
+    for idx, asset in enumerate(assets, start=1):
+        name = asset["name"]
+        video_url = asset["browser_download_url"]
+        title = base_title if len(assets) == 1 else f"{base_title} #{idx}"
+        caption = f"{title}\n\n{description}".strip()
+        print(f"\n=== Processing {name} ({idx}/{len(assets)}) ===")
+
+        if platform in ("youtube", "both"):
+            local_path = download_asset(tag, name, dl_dir)
+            upload_youtube(local_path, title, description, privacy)
+
+        if platform in ("instagram", "both"):
+            upload_instagram(video_url, caption)
+
+
+if __name__ == "__main__":
+    main()

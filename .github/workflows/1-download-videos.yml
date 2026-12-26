@@ -1,0 +1,64 @@
+name: 1. Download Videos to Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      links:
+        description: "Video links (comma-separated or space-separated)"
+        required: true
+        type: string
+      release_tag:
+        description: "GitHub Release tag to save downloaded videos"
+        required: true
+        default: "video-input"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install yt-dlp and ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install --upgrade yt-dlp
+
+      - name: Download videos from links
+        env:
+          LINKS: ${{ inputs.links }}
+        run: |
+          mkdir -p downloads
+          # Split on commas, spaces, or newlines
+          URLS=$(echo "$LINKS" | tr ',' '\n' | tr ' ' '\n' | sed '/^[[:space:]]*$/d')
+          COUNT=0
+          for url in $URLS; do
+            COUNT=$((COUNT + 1))
+            echo "=== Downloading [$COUNT]: $url ==="
+            yt-dlp \
+              -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best" \
+              --merge-output-format mp4 \
+              -o "downloads/video_${COUNT}_%(id)s.%(ext)s" \
+              "$url" || echo "::warning::Failed to download $url (YouTube may require sign-in on cloud runners)."
+          done
+          ls -lh downloads/
+          if [ -z "$(ls -A downloads/*.mp4 2>/dev/null)" ]; then
+            echo "::error::No videos were downloaded. If YouTube asked to sign in, upload the .mp4 manually to the '${{ inputs.release_tag }}' Release."
+            exit 1
+          fi
+
+      - name: Save videos to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Source Videos ($TAG)" --notes "Downloaded videos ready for clipping."
+          fi
+          gh release upload "$TAG" downloads/*.mp4 --clobber
+          echo "Saved downloaded videos to release: $TAG"
