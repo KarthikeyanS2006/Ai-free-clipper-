@@ -5,3 +5,5 @@ output_clips/
 publish_tmp/
 *.mp4
 *.log
+__pycache__/
+*.pyc
