@@ -1,0 +1,78 @@
+name: 5. Scheduled Publish Pending Clips (lamborghini-clips)
+
+on:
+  schedule:
+    # Runs daily at 11:00 PM IST (17:30 UTC), after YouTube's 24h upload limit resets
+    - cron: "30 17 * * *"
+  workflow_dispatch:
+    inputs:
+      clips_tag:
+        description: "Release tag containing pending clips"
+        required: true
+        default: "lamborghini-clips"
+        type: string
+      title:
+        description: "Title prefix for the YouTube Shorts"
+        required: true
+        default: "Lamborghini Rebuild"
+        type: string
+      description:
+        description: "Description / hashtags"
+        required: false
+        default: "#Shorts #Lamborghini #CarRebuild"
+        type: string
+      privacy:
+        description: "YouTube privacy status"
+        required: true
+        default: "public"
+        type: choice
+        options:
+          - private
+          - unlisted
+          - public
+
+permissions:
+  contents: write
+
+jobs:
+  publish-pending:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for pending clips
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLIPS_TAG: ${{ inputs.clips_tag || 'lamborghini-clips' }}
+        run: |
+          COUNT=$(gh release view "$CLIPS_TAG" --json assets -q '[.assets[] | select(.name | endswith(".mp4"))] | length' 2>/dev/null || echo "0")
+          echo "Pending .mp4 clips in '$CLIPS_TAG': $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            echo "has_clips=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_clips=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Python dependencies
+        if: steps.check.outputs.has_clips == 'true'
+        run: |
+          pip install --upgrade requests google-api-python-client google-auth-oauthlib
+
+      - name: Publish pending clips to YouTube
+        if: steps.check.outputs.has_clips == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CLIPS_TAG: ${{ inputs.clips_tag || 'lamborghini-clips' }}
+          CLIP_FILE: "all"
+          PLATFORM: "youtube"
+          POST_TITLE: ${{ inputs.title || 'Lamborghini Rebuild' }}
+          POST_DESCRIPTION: ${{ inputs.description || '#Shorts #Lamborghini #CarRebuild' }}
+          YOUTUBE_PRIVACY: ${{ inputs.privacy || 'public' }}
+          DELETE_AFTER_UPLOAD: "true"
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: python3 .github/scripts/publish_social.py
