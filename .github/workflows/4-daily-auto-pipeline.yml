@@ -1,0 +1,236 @@
+name: 4. Daily Auto Pipeline (5 Shorts/day)
+
+on:
+  schedule:
+    # Runs every day at 09:30 AM IST (04:00 UTC)
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      clips:
+        description: "Number of clips to generate"
+        required: true
+        default: "5"
+        type: string
+      seconds:
+        description: "Clip length in seconds"
+        required: true
+        default: "30"
+        type: string
+      caption_language:
+        description: "Caption language"
+        required: true
+        default: "English"
+        type: choice
+        options:
+          - English
+          - Hindi
+          - Urdu
+          - same
+      publish_youtube:
+        description: "Publish to YouTube (requires YouTube secrets)"
+        required: true
+        default: true
+        type: boolean
+      youtube_privacy:
+        description: "YouTube privacy status"
+        required: true
+        default: "public"
+        type: choice
+        options:
+          - private
+          - unlisted
+          - public
+      delete_old_clips:
+        description: "Delete old clips from 'clips-output' before uploading new ones"
+        required: true
+        default: true
+        type: boolean
+      delete_source_from_release:
+        description: "Delete used source video from 'video-input' Release after success"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  daily-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install tools (ffmpeg, yt-dlp, social deps)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pip install --upgrade yt-dlp requests google-api-python-client google-auth-oauthlib
+
+      - name: Prepare FREE AI CLIPPER
+        run: |
+          if [ ! -d "FREE AI CLIPPER/.agents" ]; then
+            python3 -c "import zipfile; zipfile.ZipFile('free-ai-clipper-kit.zip').extractall('.')"
+          fi
+
+      - name: Pick next video (from urls.txt or video-input Release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          touch processed_urls.txt
+          NEXT_URL=""
+          while IFS= read -r line || [ -n "$line" ]; do
+            clean=$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            [ -z "$clean" ] && continue
+            case "$clean" in \#*) continue ;; esac
+            if ! grep -Fxq "$clean" processed_urls.txt; then
+              NEXT_URL="$clean"
+              break
+            fi
+          done < urls.txt
+
+          SOURCE_MODE=""
+          SOURCE_ID=""
+          TARGET_FILE=""
+
+          if [ -n "$NEXT_URL" ]; then
+            echo "Trying next URL from urls.txt: $NEXT_URL"
+            if yt-dlp \
+              -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best" \
+              --merge-output-format mp4 \
+              -o "FREE AI CLIPPER/source_daily.%(ext)s" \
+              "$NEXT_URL"; then
+              SOURCE_MODE="url"
+              SOURCE_ID="$NEXT_URL"
+              TARGET_FILE="source_daily.mp4"
+            else
+              echo "::warning::Failed to download $NEXT_URL (YouTube may require sign-in on cloud runners). Falling back to 'video-input' Release."
+            fi
+          fi
+
+          if [ -z "$TARGET_FILE" ]; then
+            ASSET_NAME=$(gh release view video-input --json assets -q '.assets[] | select(.name | endswith(".mp4")) | .name' 2>/dev/null | head -n 1 || true)
+            if [ -n "$ASSET_NAME" ]; then
+              echo "Using source video from 'video-input' Release: $ASSET_NAME"
+              gh release download video-input --pattern "$ASSET_NAME" --dir "FREE AI CLIPPER" --clobber
+              SOURCE_MODE="release"
+              SOURCE_ID="$ASSET_NAME"
+              TARGET_FILE="$ASSET_NAME"
+            fi
+          fi
+
+          if [ -z "$TARGET_FILE" ]; then
+            echo "No unprocessed URLs downloaded and no .mp4 files found in 'video-input' Release. Nothing to do today."
+            echo "HAS_VIDEO=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          echo "HAS_VIDEO=true" >> "$GITHUB_ENV"
+          echo "SOURCE_MODE=$SOURCE_MODE" >> "$GITHUB_ENV"
+          echo "SOURCE_ID=$SOURCE_ID" >> "$GITHUB_ENV"
+          echo "TARGET_FILE=$TARGET_FILE" >> "$GITHUB_ENV"
+
+      - name: Generate clips with FREE AI CLIPPER
+        if: env.HAS_VIDEO == 'true'
+        working-directory: FREE AI CLIPPER
+        env:
+          CLIPS: ${{ inputs.clips || '5' }}
+          SECONDS_LEN: ${{ inputs.seconds || '30' }}
+          LANG: ${{ inputs.caption_language || 'English' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          job = {
+              "file": os.environ["TARGET_FILE"],
+              "clips": int(os.environ["CLIPS"]),
+              "seconds": int(os.environ["SECONDS_LEN"]),
+              "captions": True,
+              "caption_language": os.environ["LANG"],
+              "start_minute": 0,
+              "end_minute": 0,
+          }
+          with open("job.json", "w", encoding="utf-8") as f:
+              json.dump(job, f, indent=2)
+          print("Wrote job.json:", job)
+          PY
+
+          sh .agents/skills/free-ai-clipper/start.sh
+          for i in $(seq 1 120); do
+            if grep -qE '^(DONE|ERROR)' clips/clipper.log 2>/dev/null; then
+              cat clips/clipper.log
+              if grep -q '^ERROR' clips/clipper.log; then
+                exit 1
+              fi
+              break
+            fi
+            sleep 15
+          done
+
+          rm -rf ../output_clips && mkdir -p ../output_clips
+          find clips -name "*.mp4" -exec cp {} ../output_clips/ \;
+          ls -lh ../output_clips/
+          if [ -z "$(ls -A ../output_clips/*.mp4 2>/dev/null)" ]; then
+            echo "::error::No clips were generated."
+            exit 1
+          fi
+
+      - name: Replace old clips and upload new ones to 'clips-output' Release
+        if: env.HAS_VIDEO == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DELETE_OLD: ${{ inputs.delete_old_clips != false }}
+        run: |
+          if ! gh release view clips-output >/dev/null 2>&1; then
+            gh release create clips-output --title "Daily Generated Clips" --notes "Latest daily vertical Shorts generated by FREE AI CLIPPER."
+          elif [ "$DELETE_OLD" = "true" ]; then
+            OLD_ASSETS=$(gh release view clips-output --json assets -q '.assets[].name' 2>/dev/null || true)
+            for asset in $OLD_ASSETS; do
+              echo "Deleting old clip from clips-output: $asset"
+              gh release delete-asset clips-output "$asset" --yes || true
+            done
+          fi
+          gh release upload clips-output output_clips/*.mp4 --clobber
+          echo "Uploaded today's clips to clips-output."
+
+      - name: Publish clips to YouTube Shorts
+        if: env.HAS_VIDEO == 'true' && inputs.publish_youtube != false
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CLIPS_TAG: "clips-output"
+          CLIP_FILE: "all"
+          PLATFORM: "youtube"
+          POST_TITLE: "Daily Short"
+          POST_DESCRIPTION: "#Shorts"
+          YOUTUBE_PRIVACY: ${{ inputs.youtube_privacy || 'private' }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: |
+          if [ -z "$YOUTUBE_CLIENT_ID" ] || [ -z "$YOUTUBE_CLIENT_SECRET" ] || [ -z "$YOUTUBE_REFRESH_TOKEN" ]; then
+            echo "::warning::YouTube secrets not configured yet. Clips are saved to 'clips-output' Release, skipping YouTube upload."
+            exit 0
+          fi
+          python3 .github/scripts/publish_social.py
+
+      - name: Delete used source video & mark URL as processed
+        if: env.HAS_VIDEO == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DELETE_SRC: ${{ inputs.delete_source_from_release != false }}
+        run: |
+          if [ "$SOURCE_MODE" = "release" ] && [ "$DELETE_SRC" = "true" ]; then
+            echo "Deleting processed source video from video-input: $SOURCE_ID"
+            gh release delete-asset video-input "$SOURCE_ID" --yes || true
+          fi
+
+          rm -f "FREE AI CLIPPER/$TARGET_FILE"
+          echo "$SOURCE_ID" >> processed_urls.txt
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add processed_urls.txt
+          if ! git diff --cached --quiet; then
+            git commit -m "Mark processed video: $SOURCE_ID"
+            git push origin HEAD:main
+          fi

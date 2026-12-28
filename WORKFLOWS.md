@@ -29,3 +29,16 @@ Add these in **Settings → Secrets and variables → Actions → New repository
 - **For Instagram Reels** *(requires a public repo so the Release URL is publicly reachable by Meta)*:
   - `INSTAGRAM_USER_ID`
   - `INSTAGRAM_ACCESS_TOKEN`
+
+---
+
+## 4. Daily Auto Pipeline (`4. Daily Auto Pipeline (5 Shorts/day)`)
+Runs automatically every day at **09:30 AM IST (04:00 UTC)** — or click **Run workflow** anytime.
+
+1. Paste 10–20 video links into `urls.txt` (one URL per line).
+2. Each day it picks the next link not in `processed_urls.txt` and downloads it.
+   - *Fallback:* If YouTube blocks downloading on GitHub's cloud IP, it automatically picks the next `.mp4` uploaded to the `video-input` Release.
+3. Generates **5 vertical Shorts** (30s, English captions).
+4. Deletes old clips from `clips-output` Release and uploads today's 5 fresh clips.
+5. Publishes all 5 Shorts to YouTube (if YouTube secrets are added; otherwise skips cleanly and keeps them in `clips-output`).
+6. Deletes the used source video from `video-input` (if it came from there) and records it in `processed_urls.txt` so tomorrow automatically moves to the next video.
