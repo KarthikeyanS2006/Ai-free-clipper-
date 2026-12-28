@@ -1,2 +1,3 @@
 # Automatically updated by the Daily Auto Pipeline workflow.
 # Each line is a URL (or release filename) that has already been processed.
+videoplayback.mp4
