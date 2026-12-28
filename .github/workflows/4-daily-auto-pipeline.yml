@@ -109,24 +109,29 @@ jobs:
           fi
 
           if [ -z "$TARGET_FILE" ]; then
-            ASSET_NAME=$(gh release view video-input --json assets -q '.assets[] | select(.name | endswith(".mp4")) | .name' 2>/dev/null | head -n 1 || true)
-            if [ -n "$ASSET_NAME" ]; then
-              echo "Using source video from 'video-input' Release: $ASSET_NAME"
-              gh release download video-input --pattern "$ASSET_NAME" --dir "FREE AI CLIPPER" --clobber
-              SOURCE_MODE="release"
-              SOURCE_ID="$ASSET_NAME"
-              TARGET_FILE="$ASSET_NAME"
-            fi
+            for candidate_tag in "video-input" "Video-input"; do
+              ASSET_NAME=$(gh release view "$candidate_tag" --json assets -q '.assets[] | select(.name | endswith(".mp4")) | .name' 2>/dev/null | head -n 1 || true)
+              if [ -n "$ASSET_NAME" ]; then
+                echo "Using source video from '$candidate_tag' Release: $ASSET_NAME"
+                gh release download "$candidate_tag" --pattern "$ASSET_NAME" --dir "FREE AI CLIPPER" --clobber
+                SOURCE_MODE="release"
+                SOURCE_TAG="$candidate_tag"
+                SOURCE_ID="$ASSET_NAME"
+                TARGET_FILE="$ASSET_NAME"
+                break
+              fi
+            done
           fi
 
           if [ -z "$TARGET_FILE" ]; then
-            echo "No unprocessed URLs downloaded and no .mp4 files found in 'video-input' Release. Nothing to do today."
+            echo "No unprocessed URLs downloaded and no .mp4 files found in 'video-input' / 'Video-input' Release. Nothing to do today."
             echo "HAS_VIDEO=false" >> "$GITHUB_ENV"
             exit 0
           fi
 
           echo "HAS_VIDEO=true" >> "$GITHUB_ENV"
           echo "SOURCE_MODE=$SOURCE_MODE" >> "$GITHUB_ENV"
+          echo "SOURCE_TAG=${SOURCE_TAG:-}" >> "$GITHUB_ENV"
           echo "SOURCE_ID=$SOURCE_ID" >> "$GITHUB_ENV"
           echo "TARGET_FILE=$TARGET_FILE" >> "$GITHUB_ENV"
 
@@ -220,8 +225,9 @@ jobs:
           DELETE_SRC: ${{ inputs.delete_source_from_release != false }}
         run: |
           if [ "$SOURCE_MODE" = "release" ] && [ "$DELETE_SRC" = "true" ]; then
-            echo "Deleting processed source video from video-input: $SOURCE_ID"
-            gh release delete-asset video-input "$SOURCE_ID" --yes || true
+            TAG_TO_CLEAN="${SOURCE_TAG:-video-input}"
+            echo "Deleting processed source video from $TAG_TO_CLEAN: $SOURCE_ID"
+            gh release delete-asset "$TAG_TO_CLEAN" "$SOURCE_ID" --yes || true
           fi
 
           rm -f "FREE AI CLIPPER/$TARGET_FILE"
