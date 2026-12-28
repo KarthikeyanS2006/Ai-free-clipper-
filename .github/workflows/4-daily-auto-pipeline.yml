@@ -76,55 +76,85 @@ jobs:
       - name: Pick next video (from urls.txt or video-input Release)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: |
           touch processed_urls.txt
-          NEXT_URL=""
+
+          COOKIE_FILE=""
+          cleanup_cookies() {
+            if [ -n "$COOKIE_FILE" ] && [ -f "$COOKIE_FILE" ]; then
+              rm -f "$COOKIE_FILE"
+            fi
+          }
+          trap cleanup_cookies EXIT
+
+          YTDLP_ARGS=(
+            -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best"
+            --merge-output-format mp4
+          )
+          if command -v node >/dev/null 2>&1; then
+            YTDLP_ARGS+=(--js-runtimes node)
+          fi
+          if [ -n "$YOUTUBE_COOKIES" ]; then
+            COOKIE_FILE="$(mktemp)"
+            printf '%s\n' "$YOUTUBE_COOKIES" > "$COOKIE_FILE"
+            YTDLP_ARGS+=(--cookies "$COOKIE_FILE")
+            echo "Using YOUTUBE_COOKIES secret for yt-dlp authentication."
+          fi
+
+          SOURCE_MODE=""
+          SOURCE_TAG=""
+          SOURCE_ID=""
+          TARGET_FILE=""
+          FAILED_URLS=0
+
           while IFS= read -r line || [ -n "$line" ]; do
-            clean=$(echo "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            clean=$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
             [ -z "$clean" ] && continue
             case "$clean" in \#*) continue ;; esac
-            if ! grep -Fxq "$clean" processed_urls.txt; then
-              NEXT_URL="$clean"
+            if grep -Fxq "$clean" processed_urls.txt; then
+              echo "Skipping already-processed URL: $clean"
+              continue
+            fi
+
+            echo "Trying unprocessed URL from urls.txt: $clean"
+            rm -f "FREE AI CLIPPER"/source_daily.*
+            if yt-dlp "${YTDLP_ARGS[@]}" -o "FREE AI CLIPPER/source_daily.%(ext)s" "$clean"; then
+              SOURCE_MODE="url"
+              SOURCE_ID="$clean"
+              TARGET_FILE="source_daily.mp4"
               break
+            else
+              FAILED_URLS=$((FAILED_URLS + 1))
+              echo "::warning::Failed to download $clean (YouTube may require sign-in/cookies on cloud runners). Trying next unprocessed URL."
             fi
           done < urls.txt
 
-          SOURCE_MODE=""
-          SOURCE_ID=""
-          TARGET_FILE=""
-
-          if [ -n "$NEXT_URL" ]; then
-            echo "Trying next URL from urls.txt: $NEXT_URL"
-            if yt-dlp \
-              -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best" \
-              --merge-output-format mp4 \
-              -o "FREE AI CLIPPER/source_daily.%(ext)s" \
-              "$NEXT_URL"; then
-              SOURCE_MODE="url"
-              SOURCE_ID="$NEXT_URL"
-              TARGET_FILE="source_daily.mp4"
-            else
-              echo "::warning::Failed to download $NEXT_URL (YouTube may require sign-in on cloud runners). Falling back to 'video-input' Release."
-            fi
+          if [ -z "$TARGET_FILE" ] && [ "$FAILED_URLS" -gt 0 ]; then
+            echo "::warning::$FAILED_URLS URL(s) in urls.txt failed to download. To download YouTube URLs on GitHub Actions, add a YOUTUBE_COOKIES secret (Netscape-format cookies) or upload .mp4 files to the 'Video-input' / 'video-input' Release."
           fi
 
           if [ -z "$TARGET_FILE" ]; then
             for candidate_tag in "video-input" "Video-input"; do
-              ASSET_NAME=$(gh release view "$candidate_tag" --json assets -q '.assets[] | select(.name | endswith(".mp4")) | .name' 2>/dev/null | head -n 1 || true)
-              if [ -n "$ASSET_NAME" ]; then
-                echo "Using source video from '$candidate_tag' Release: $ASSET_NAME"
-                gh release download "$candidate_tag" --pattern "$ASSET_NAME" --dir "FREE AI CLIPPER" --clobber
+              while IFS= read -r asset_name; do
+                [ -z "$asset_name" ] && continue
+                if grep -Fxq "$asset_name" processed_urls.txt; then
+                  echo "Skipping already-processed asset in '$candidate_tag': $asset_name"
+                  continue
+                fi
+                echo "Using source video from '$candidate_tag' Release: $asset_name"
+                gh release download "$candidate_tag" --pattern "$asset_name" --dir "FREE AI CLIPPER" --clobber
                 SOURCE_MODE="release"
                 SOURCE_TAG="$candidate_tag"
-                SOURCE_ID="$ASSET_NAME"
-                TARGET_FILE="$ASSET_NAME"
-                break
-              fi
+                SOURCE_ID="$asset_name"
+                TARGET_FILE="$asset_name"
+                break 2
+              done < <(gh release view "$candidate_tag" --json assets -q '.assets[] | select(.name | endswith(".mp4")) | .name' 2>/dev/null || true)
             done
           fi
 
           if [ -z "$TARGET_FILE" ]; then
-            echo "No unprocessed URLs downloaded and no .mp4 files found in 'video-input' / 'Video-input' Release. Nothing to do today."
+            echo "No unprocessed URLs downloaded and no unprocessed .mp4 files found in 'video-input' / 'Video-input' Release. Nothing to do today."
             echo "HAS_VIDEO=false" >> "$GITHUB_ENV"
             exit 0
           fi
@@ -231,7 +261,10 @@ jobs:
           fi
 
           rm -f "FREE AI CLIPPER/$TARGET_FILE"
-          echo "$SOURCE_ID" >> processed_urls.txt
+          touch processed_urls.txt
+          if ! grep -Fxq "$SOURCE_ID" processed_urls.txt; then
+            echo "$SOURCE_ID" >> processed_urls.txt
+          fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
