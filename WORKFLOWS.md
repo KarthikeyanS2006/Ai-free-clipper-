@@ -36,9 +36,10 @@ Add these in **Settings → Secrets and variables → Actions → New repository
 Runs automatically every day at **09:30 AM IST (04:00 UTC)** — or click **Run workflow** anytime.
 
 1. Paste 10–20 video links into `urls.txt` (one URL per line).
-2. Each day it picks the next link not in `processed_urls.txt` and downloads it.
-   - *Fallback:* If YouTube blocks downloading on GitHub's cloud IP, it automatically picks the next `.mp4` uploaded to the `video-input` Release.
+2. Each day it tries each link in `urls.txt` not in `processed_urls.txt` and downloads the first one that succeeds.
+   - *Optional:* Add a `YOUTUBE_COOKIES` repository secret (Netscape-format cookies) if YouTube asks to sign in on GitHub's cloud IP.
+   - *Fallback:* If YouTube blocks downloading, it automatically picks the next **unprocessed** `.mp4` uploaded to the `video-input` / `Video-input` Release (skipping any filename already in `processed_urls.txt`).
 3. Generates **5 vertical Shorts** (30s, English captions).
 4. Deletes old clips from `clips-output` Release and uploads today's 5 fresh clips.
 5. Publishes all 5 Shorts to YouTube (if YouTube secrets are added; otherwise skips cleanly and keeps them in `clips-output`).
-6. Deletes the used source video from `video-input` (if it came from there) and records it in `processed_urls.txt` so tomorrow automatically moves to the next video.
+6. Deletes the used source video from `video-input` / `Video-input` (if it came from there and deletion is enabled) and records it in `processed_urls.txt` (without duplicates) so tomorrow automatically moves to the next video.
