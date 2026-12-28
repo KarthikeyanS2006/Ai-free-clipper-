@@ -4,8 +4,6 @@
 # makes 5 vertical Shorts, uploads them to the 'clips-output' Release,
 # publishes them to YouTube (if secrets are configured), and removes old videos.
 #
-# Example:
-# https://www.youtube.com/watch?v=EXAMPLE1
-# https://www.twitch.tv/videos/EXAMPLE2
-
-https://youtu.be/_uvzzJkaY54?si=48vBVNeFhWTHksEH
+# 
+https://youtu.be/P_o7oCMUXiM?si=GGsYgDVbJZtWtd2C
+https://youtu.be/ItfM9G4cOjU?si=LyF8vYXRKb2Bbt2d
