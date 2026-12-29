@@ -69,7 +69,7 @@ jobs:
           CLIP_FILE: "all"
           PLATFORM: "youtube"
           POST_TITLE: ${{ inputs.title || 'Lamborghini Rebuild' }}
-          POST_DESCRIPTION: ${{ inputs.description || '#Shorts #Lamborghini #CarRebuild' }}
+          POST_DESCRIPTION: "${{ inputs.description || '#Shorts #Lamborghini #CarRebuild' }}"
           YOUTUBE_PRIVACY: ${{ inputs.privacy || 'public' }}
           DELETE_AFTER_UPLOAD: "true"
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
