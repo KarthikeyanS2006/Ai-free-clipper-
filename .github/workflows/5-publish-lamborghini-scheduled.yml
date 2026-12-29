@@ -2,8 +2,17 @@ name: 5. Scheduled Publish Pending Clips (lamborghini-clips)
 
 on:
   schedule:
-    # Runs daily at 11:00 PM IST (17:30 UTC), after YouTube's 24h upload limit resets
+    # Spaced 2.5 hours apart (with a 4h overnight gap: 01:30 AM -> 05:30 AM IST)
+    # 05:30 AM, 08:00 AM, 10:30 AM, 01:00 PM, 03:30 PM, 06:00 PM, 08:30 PM, 11:00 PM, 01:30 AM IST
+    - cron: "0 0 * * *"
+    - cron: "30 2 * * *"
+    - cron: "0 5 * * *"
+    - cron: "30 7 * * *"
+    - cron: "0 10 * * *"
+    - cron: "30 12 * * *"
+    - cron: "0 15 * * *"
     - cron: "30 17 * * *"
+    - cron: "0 20 * * *"
   workflow_dispatch:
     inputs:
       clips_tag:
@@ -30,6 +39,11 @@ on:
           - private
           - unlisted
           - public
+      max_uploads:
+        description: "Max clips to upload per run (1 = one Short every 2.5 hrs)"
+        required: true
+        default: "1"
+        type: string
 
 permissions:
   contents: write
@@ -68,10 +82,11 @@ jobs:
           CLIPS_TAG: ${{ inputs.clips_tag || 'lamborghini-clips' }}
           CLIP_FILE: "all"
           PLATFORM: "youtube"
-          POST_TITLE: ${{ inputs.title || 'Lamborghini Rebuild' }}
+          POST_TITLE: "${{ inputs.title || 'Lamborghini Rebuild' }}"
           POST_DESCRIPTION: "${{ inputs.description || '#Shorts #Lamborghini #CarRebuild' }}"
-          YOUTUBE_PRIVACY: ${{ inputs.privacy || 'public' }}
+          YOUTUBE_PRIVACY: "${{ inputs.privacy || 'public' }}"
           DELETE_AFTER_UPLOAD: "true"
+          MAX_UPLOADS: "${{ inputs.max_uploads || '1' }}"
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}

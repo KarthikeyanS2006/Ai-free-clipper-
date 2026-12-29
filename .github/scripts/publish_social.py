@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -130,6 +131,11 @@ def delete_asset(tag: str, name: str) -> None:
     print(f"Deleted uploaded clip from release '{tag}': {name}")
 
 
+def _clip_sort_key(asset: dict) -> tuple[int, str]:
+    match = re.match(r"clip_(\d+)_", asset["name"])
+    return (int(match.group(1)), asset["name"]) if match else (10**9, asset["name"])
+
+
 def main() -> None:
     repo = os.environ["GITHUB_REPOSITORY"]
     token = os.environ["GH_TOKEN"]
@@ -140,8 +146,9 @@ def main() -> None:
     description = os.environ.get("POST_DESCRIPTION", "").strip()
     privacy = os.environ.get("YOUTUBE_PRIVACY", "private")
     delete_after_upload = os.environ.get("DELETE_AFTER_UPLOAD", "false").lower() == "true"
+    max_uploads = int(os.environ.get("MAX_UPLOADS", "0") or "0")
 
-    assets = get_release_assets(repo, tag, token)
+    assets = sorted(get_release_assets(repo, tag, token), key=_clip_sort_key)
     if clip_file and clip_file.lower() != "all":
         assets = [a for a in assets if a["name"] == clip_file]
     if not assets:
@@ -151,14 +158,22 @@ def main() -> None:
         print(f"::error::No matching .mp4 clips found in release '{tag}'.")
         sys.exit(1)
 
+    total_pending = len(assets)
+    if max_uploads > 0:
+        assets = assets[:max_uploads]
+
     dl_dir = Path("publish_tmp")
     uploaded_count = 0
     for idx, asset in enumerate(assets, start=1):
         name = asset["name"]
         video_url = asset["browser_download_url"]
-        title = base_title if len(assets) == 1 else f"{base_title} #{idx}"
+        match = re.match(r"clip_(\d+)_", name)
+        if max_uploads > 0 and match:
+            title = f"{base_title} #{match.group(1)}"
+        else:
+            title = base_title if len(assets) == 1 else f"{base_title} #{idx}"
         caption = f"{title}\n\n{description}".strip()
-        print(f"\n=== Processing {name} ({idx}/{len(assets)}) ===")
+        print(f"\n=== Processing {name} ({idx}/{len(assets)}, {total_pending} pending) ===")
 
         if platform in ("youtube", "both"):
             local_path = download_asset(tag, name, dl_dir)
@@ -166,7 +181,7 @@ def main() -> None:
                 upload_youtube(local_path, title, description, privacy)
             except Exception as exc:
                 if "uploadLimitExceeded" in str(exc) and delete_after_upload:
-                    remaining = len(assets) - uploaded_count
+                    remaining = total_pending - uploaded_count
                     print(
                         f"::warning::YouTube daily upload limit reached after uploading {uploaded_count} clip(s). "
                         f"{remaining} clip(s) remain in '{tag}' for the next scheduled run."
