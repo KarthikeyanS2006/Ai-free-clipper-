@@ -122,6 +122,14 @@ def upload_instagram(video_url: str, caption: str) -> None:
     print(f"Published Instagram Reel ID: {pub_resp.json().get('id')}")
 
 
+def delete_asset(tag: str, name: str) -> None:
+    subprocess.run(
+        ["gh", "release", "delete-asset", tag, name, "--yes"],
+        check=True,
+    )
+    print(f"Deleted uploaded clip from release '{tag}': {name}")
+
+
 def main() -> None:
     repo = os.environ["GITHUB_REPOSITORY"]
     token = os.environ["GH_TOKEN"]
@@ -131,15 +139,20 @@ def main() -> None:
     base_title = os.environ["POST_TITLE"].strip()
     description = os.environ.get("POST_DESCRIPTION", "").strip()
     privacy = os.environ.get("YOUTUBE_PRIVACY", "private")
+    delete_after_upload = os.environ.get("DELETE_AFTER_UPLOAD", "false").lower() == "true"
 
     assets = get_release_assets(repo, tag, token)
     if clip_file and clip_file.lower() != "all":
         assets = [a for a in assets if a["name"] == clip_file]
     if not assets:
+        if delete_after_upload:
+            print(f"No remaining .mp4 clips in release '{tag}'. Nothing to publish.")
+            return
         print(f"::error::No matching .mp4 clips found in release '{tag}'.")
         sys.exit(1)
 
     dl_dir = Path("publish_tmp")
+    uploaded_count = 0
     for idx, asset in enumerate(assets, start=1):
         name = asset["name"]
         video_url = asset["browser_download_url"]
@@ -149,10 +162,24 @@ def main() -> None:
 
         if platform in ("youtube", "both"):
             local_path = download_asset(tag, name, dl_dir)
-            upload_youtube(local_path, title, description, privacy)
+            try:
+                upload_youtube(local_path, title, description, privacy)
+            except Exception as exc:
+                if "uploadLimitExceeded" in str(exc) and delete_after_upload:
+                    remaining = len(assets) - uploaded_count
+                    print(
+                        f"::warning::YouTube daily upload limit reached after uploading {uploaded_count} clip(s). "
+                        f"{remaining} clip(s) remain in '{tag}' for the next scheduled run."
+                    )
+                    return
+                raise
 
         if platform in ("instagram", "both"):
             upload_instagram(video_url, caption)
+
+        uploaded_count += 1
+        if delete_after_upload:
+            delete_asset(tag, name)
 
 
 if __name__ == "__main__":
