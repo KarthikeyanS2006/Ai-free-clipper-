@@ -1,0 +1,90 @@
+name: 7. Publish 20-Min Long Videos (Every 2 Hours)
+
+on:
+  schedule:
+    # Runs every 2 hours (UTC)
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      privacy:
+        description: "YouTube privacy status"
+        required: true
+        default: "public"
+        type: choice
+        options:
+          - private
+          - unlisted
+          - public
+      max_uploads:
+        description: "Max long videos to upload per run (1 = one part every 2 hrs)"
+        required: true
+        default: "1"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish-long:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check pending 20-min videos
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          COUNT=$(gh release view "billionaire-long" --json assets -q '[.assets[] | select((.name | endswith(".mp4")) and (.name | ascii_downcase | startswith("videoplayback") | not))] | length' 2>/dev/null || echo "0")
+          echo "Pending 20-min videos in 'billionaire-long': $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            echo "has_videos=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No pending 20-min videos left to publish."
+            echo "has_videos=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Python dependencies
+        if: steps.check.outputs.has_videos == 'true'
+        run: |
+          pip install --upgrade requests google-api-python-client google-auth-oauthlib
+
+      - name: Publish next 20-min video with thumbnail to YouTube
+        if: steps.check.outputs.has_videos == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CLIPS_TAG: "billionaire-long"
+          CLIP_FILE: "all"
+          PLATFORM: "youtube"
+          YOUTUBE_PRIVACY: "${{ inputs.privacy || 'public' }}"
+          DELETE_AFTER_UPLOAD: "true"
+          MAX_UPLOADS: "${{ inputs.max_uploads || '1' }}"
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: |
+          POST_TITLE="If You're in Your 20s & Broke Watch This | First ₹1 Cr & Billionaire Blueprint | Full Talk"
+          POST_DESCRIPTION="$(printf '%s\n' \
+            "If You're in your 20's and Broke, WATCH THIS | 4 Founders on Making Your First ₹1 Crore!" \
+            "" \
+            "Your first ₹1 crore doesn't have to take 10 years. In this roundtable with Rajiv Talreja (Founder, Quantum Leap), Ayush Wadhwa (Founder, OWLED), and Ayush Shukla (Founder, Finnet Media), discover the exact roadmap for anyone below 20, at 20, or above 20 to build real wealth, master discipline, practice good deeds, and scale from ₹0 to ₹1 Crore and ₹10 Crore." \
+            "" \
+            "Original Podcast: Think School (@ThinkSchool) — The Indian Business Podcast" \
+            "Source: https://youtu.be/LarhufNWGIc" \
+            "" \
+            "What You'll Learn:" \
+            "• How to make your first ₹1 Crore without quitting your job or borrowing from parents" \
+            "• 4 ways to become so useful that wealthy clients happily pay you" \
+            "• 5 skills worth learning in your 20s in the age of AI" \
+            "• How Rajiv Talreja faced 102 rejections before landing his first client" \
+            "• Why low-paying clients cause more trouble and how to spot them early" \
+            "• Why marketing, hiring, and learning are investments, not expenses" \
+            "• The 4 biggest mistakes founders never want their 20-year-old selves to make" \
+            "" \
+            "#BecomingBillionaire #BillionaireAt20 #Below20Billionaire #Above20Billionaire #FirstCrore #GoodDeeds #Discipline #SelfDiscipline #Entrepreneurship #StartupIndia #BusinessIdeas #MakeMoney #RajivTalreja #AyushWadhwa #AyushShukla #QuantumLeap #OWLED #FinnetMedia #BusinessGrowth #ThinkSchool #YoungBillionaire #Motivation #WealthBuilding #MSME #FullVideo")"
+          POST_TAGS="becoming billionaire, billionaire at 20, below 20 billionaire, above 20 billionaire, good deeds, discipline, self discipline, first crore, 20s and broke, make your first 1 crore, Rajiv Talreja, Ayush Wadhwa, Ayush Shukla, Think School, startup india, entrepreneurship, business growth, wealth building, billionaire mindset, young entrepreneur, motivation, full video"
+          export POST_TITLE POST_DESCRIPTION POST_TAGS
+          python3 .github/scripts/publish_social.py
