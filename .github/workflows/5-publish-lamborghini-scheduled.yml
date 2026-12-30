@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       clips_tag:
-        description: "Release tag to publish (blank = auto: lamborghini-clips then tamil-clips)"
+        description: "Release tag to publish (blank = auto: lamborghini-clips -> tamil-clips -> billionaire-shorts -> billionaire-long)"
         required: false
         default: ""
         type: string
@@ -26,6 +26,11 @@ on:
         required: false
         default: ""
         type: string
+      tags:
+        description: "Comma-separated YouTube tags override (blank = auto per release)"
+        required: false
+        default: ""
+        type: string
       privacy:
         description: "YouTube privacy status"
         required: true
@@ -36,7 +41,7 @@ on:
           - unlisted
           - public
       max_uploads:
-        description: "Max clips to upload per run (1 = one Short every 4-4.5 hrs)"
+        description: "Max clips to upload per run (1 = one video every 4-4.5 hrs)"
         required: true
         default: "1"
         type: string
@@ -58,17 +63,18 @@ jobs:
           OVERRIDE_TAG: "${{ inputs.clips_tag }}"
           OVERRIDE_TITLE: "${{ inputs.title }}"
           OVERRIDE_DESC: "${{ inputs.description }}"
+          OVERRIDE_TAGS: "${{ inputs.tags }}"
         run: |
           if [ -n "$OVERRIDE_TAG" ]; then
             TAGS="$OVERRIDE_TAG"
           else
-            TAGS="lamborghini-clips tamil-clips"
+            TAGS="lamborghini-clips tamil-clips billionaire-shorts billionaire-long"
           fi
 
           SELECTED_TAG=""
           for tag in $TAGS; do
             COUNT=$(gh release view "$tag" --json assets -q '[.assets[] | select((.name | endswith(".mp4")) and (.name | ascii_downcase | startswith("videoplayback") | not))] | length' 2>/dev/null || echo "0")
-            echo "Pending Shorts in '$tag': $COUNT"
+            echo "Pending videos in '$tag': $COUNT"
             if [ "$COUNT" -gt 0 ]; then
               SELECTED_TAG="$tag"
               break
@@ -76,32 +82,78 @@ jobs:
           done
 
           if [ -z "$SELECTED_TAG" ]; then
-            echo "No pending Shorts left to publish."
+            echo "No pending videos left to publish."
             echo "has_clips=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          if [ -n "$OVERRIDE_TITLE" ]; then
-            POST_TITLE="$OVERRIDE_TITLE"
-          elif [ "$SELECTED_TAG" = "tamil-clips" ]; then
+          POST_TAGS=""
+          if [ "$SELECTED_TAG" = "tamil-clips" ]; then
             POST_TITLE="Tamil Highlight"
+            POST_DESCRIPTION="#Shorts #Tamil #TamilShorts"
+          elif [ "$SELECTED_TAG" = "billionaire-shorts" ]; then
+            POST_TITLE="If You're in Your 20s & Broke Watch This | Make Your First ₹1 Cr & Become a Billionaire"
+            POST_DESCRIPTION="If You're in your 20's and Broke, WATCH THIS | 4 Founders on Making Your First ₹1 Crore!
+
+In this clip, Rajiv Talreja (Quantum Leap), Ayush Wadhwa (OWLED), and Ayush Shukla (Finnet Media) break down how to go from zero to your first ₹1 Crore in your 20s — without quitting your job, borrowing from your parents, or waiting for luck. Learn the real roadmap to becoming a billionaire before 20, at 20, and above 20 through discipline, good deeds, useful skills in the AI era, and smart business growth.
+
+Original Podcast: Think School (@ThinkSchool) — The Indian Business Podcast
+Source: https://youtu.be/LarhufNWGIc
+
+Key Topics Covered:
+• How to make your first ₹1 Crore from zero
+• Becoming useful to people who already have money
+• 5 high-value skills worth learning in your 20s
+• How to handle rejection, win big clients, and avoid bad ones
+• Discipline, good deeds, and the biggest mistakes to avoid in your 20s
+
+#Shorts #BecomingBillionaire #BillionaireAt20 #Below20Billionaire #Above20Billionaire #FirstCrore #GoodDeeds #Discipline #SelfDiscipline #Entrepreneurship #StartupIndia #BusinessIdeas #MakeMoney #RajivTalreja #AyushWadhwa #AyushShukla #QuantumLeap #OWLED #FinnetMedia #BusinessGrowth #ThinkSchool #YoungBillionaire #Motivation #WealthBuilding #MSME"
+            POST_TAGS="becoming billionaire, billionaire at 20, below 20 billionaire, above 20 billionaire, good deeds, discipline, self discipline, first crore, 20s and broke, make your first 1 crore, Rajiv Talreja, Ayush Wadhwa, Ayush Shukla, Think School, startup india, entrepreneurship, business growth, wealth building, billionaire mindset, young entrepreneur, motivation, shorts"
+          elif [ "$SELECTED_TAG" = "billionaire-long" ]; then
+            POST_TITLE="If You're in Your 20s & Broke Watch This | First ₹1 Cr & Billionaire Blueprint | Full Talk"
+            POST_DESCRIPTION="If You're in your 20's and Broke, WATCH THIS | 4 Founders on Making Your First ₹1 Crore!
+
+Your first ₹1 crore doesn't have to take 10 years. In this roundtable with Rajiv Talreja (Founder, Quantum Leap), Ayush Wadhwa (Founder, OWLED), and Ayush Shukla (Founder, Finnet Media), discover the exact roadmap for anyone below 20, at 20, or above 20 to build real wealth, master discipline, practice good deeds, and scale from ₹0 to ₹1 Crore and ₹10 Crore.
+
+Original Podcast: Think School (@ThinkSchool) — The Indian Business Podcast
+Source: https://youtu.be/LarhufNWGIc
+
+What You'll Learn:
+• How to make your first ₹1 Crore without quitting your job or borrowing from parents
+• 4 ways to become so useful that wealthy clients happily pay you
+• 5 skills worth learning in your 20s in the age of AI
+• How Rajiv Talreja faced 102 rejections before landing his first client
+• Why low-paying clients cause more trouble and how to spot them early
+• Why marketing, hiring, and learning are investments, not expenses
+• The 4 biggest mistakes founders never want their 20-year-old selves to make
+
+#BecomingBillionaire #BillionaireAt20 #Below20Billionaire #Above20Billionaire #FirstCrore #GoodDeeds #Discipline #SelfDiscipline #Entrepreneurship #StartupIndia #BusinessIdeas #MakeMoney #RajivTalreja #AyushWadhwa #AyushShukla #QuantumLeap #OWLED #FinnetMedia #BusinessGrowth #ThinkSchool #YoungBillionaire #Motivation #WealthBuilding #MSME #FullVideo"
+            POST_TAGS="becoming billionaire, billionaire at 20, below 20 billionaire, above 20 billionaire, good deeds, discipline, self discipline, first crore, 20s and broke, make your first 1 crore, Rajiv Talreja, Ayush Wadhwa, Ayush Shukla, Think School, startup india, entrepreneurship, business growth, wealth building, billionaire mindset, young entrepreneur, motivation, full video"
           else
             POST_TITLE="Lamborghini Rebuild"
+            POST_DESCRIPTION="#Shorts #Lamborghini #CarRebuild"
           fi
 
+          if [ -n "$OVERRIDE_TITLE" ]; then
+            POST_TITLE="$OVERRIDE_TITLE"
+          fi
           if [ -n "$OVERRIDE_DESC" ]; then
             POST_DESCRIPTION="$OVERRIDE_DESC"
-          elif [ "$SELECTED_TAG" = "tamil-clips" ]; then
-            POST_DESCRIPTION="#Shorts #Tamil #TamilShorts"
-          else
-            POST_DESCRIPTION="#Shorts #Lamborghini #CarRebuild"
+          fi
+          if [ -n "$OVERRIDE_TAGS" ]; then
+            POST_TAGS="$OVERRIDE_TAGS"
           fi
 
           echo "Selected release: $SELECTED_TAG ($POST_TITLE)"
           echo "has_clips=true" >> "$GITHUB_OUTPUT"
           echo "clips_tag=$SELECTED_TAG" >> "$GITHUB_OUTPUT"
           echo "post_title=$POST_TITLE" >> "$GITHUB_OUTPUT"
-          echo "post_description=$POST_DESCRIPTION" >> "$GITHUB_OUTPUT"
+          echo "post_tags=$POST_TAGS" >> "$GITHUB_OUTPUT"
+          {
+            echo "post_description<<EOF_DESC"
+            printf '%s\n' "$POST_DESCRIPTION"
+            echo "EOF_DESC"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Install Python dependencies
         if: steps.check.outputs.has_clips == 'true'
@@ -118,6 +170,7 @@ jobs:
           PLATFORM: "youtube"
           POST_TITLE: "${{ steps.check.outputs.post_title }}"
           POST_DESCRIPTION: "${{ steps.check.outputs.post_description }}"
+          POST_TAGS: "${{ steps.check.outputs.post_tags }}"
           YOUTUBE_PRIVACY: "${{ inputs.privacy || 'public' }}"
           DELETE_AFTER_UPLOAD: "true"
           MAX_UPLOADS: "${{ inputs.max_uploads || '1' }}"
