@@ -68,7 +68,7 @@ jobs:
           if [ -n "$OVERRIDE_TAG" ]; then
             TAGS="$OVERRIDE_TAG"
           else
-            TAGS="lamborghini-clips tamil-clips billionaire-shorts billionaire-long"
+            TAGS="lamborghini-clips tamil-clips billionaire-shorts"
           fi
 
           SELECTED_TAG=""

@@ -9,14 +9,18 @@ from pathlib import Path
 import requests
 
 
-def get_release_assets(repo: str, tag: str, token: str) -> list[dict]:
+def get_all_release_assets(repo: str, tag: str, token: str) -> list[dict]:
     resp = requests.get(
         f"https://api.github.com/repos/{repo}/releases/tags/{tag}",
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
         timeout=30,
     )
     resp.raise_for_status()
-    return [a for a in resp.json().get("assets", []) if a["name"].endswith(".mp4")]
+    return resp.json().get("assets", [])
+
+
+def get_release_assets(repo: str, tag: str, token: str) -> list[dict]:
+    return [a for a in get_all_release_assets(repo, tag, token) if a["name"].endswith(".mp4")]
 
 
 def download_asset(tag: str, name: str, out_dir: Path) -> Path:
@@ -28,7 +32,14 @@ def download_asset(tag: str, name: str, out_dir: Path) -> Path:
     return out_dir / name
 
 
-def upload_youtube(file_path: Path, title: str, description: str, privacy: str, tags: list[str] | None = None) -> None:
+def upload_youtube(
+    file_path: Path,
+    title: str,
+    description: str,
+    privacy: str,
+    tags: list[str] | None = None,
+    thumbnail_path: Path | None = None,
+) -> None:
     client_id = os.environ.get("YOUTUBE_CLIENT_ID")
     client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET")
     refresh_token = os.environ.get("YOUTUBE_REFRESH_TOKEN")
@@ -86,11 +97,23 @@ def upload_youtube(file_path: Path, title: str, description: str, privacy: str, 
     response = None
     while response is None:
         _, response = req.next_chunk()
+    video_id = response["id"]
     is_short = "#shorts" in description.lower()
     if is_short:
-        print(f"Uploaded to YouTube: https://youtube.com/shorts/{response['id']}")
+        print(f"Uploaded to YouTube: https://youtube.com/shorts/{video_id}")
     else:
-        print(f"Uploaded to YouTube: https://youtu.be/{response['id']}")
+        print(f"Uploaded to YouTube: https://youtu.be/{video_id}")
+
+    if thumbnail_path and thumbnail_path.is_file():
+        mime = "image/png" if thumbnail_path.suffix.lower() == ".png" else "image/jpeg"
+        try:
+            youtube.thumbnails().set(
+                videoId=video_id,
+                media_body=MediaFileUpload(str(thumbnail_path), mimetype=mime),
+            ).execute()
+            print(f"Uploaded custom thumbnail: {thumbnail_path.name}")
+        except Exception as exc:
+            print(f"::warning::Video uploaded, but custom thumbnail failed for {video_id}: {exc}")
 
 
 def upload_instagram(video_url: str, caption: str) -> None:
@@ -171,7 +194,9 @@ def main() -> None:
     delete_after_upload = os.environ.get("DELETE_AFTER_UPLOAD", "false").lower() == "true"
     max_uploads = int(os.environ.get("MAX_UPLOADS", "0") or "0")
 
-    assets = sorted(get_release_assets(repo, tag, token), key=_clip_sort_key)
+    all_assets = get_all_release_assets(repo, tag, token)
+    asset_names = {a["name"] for a in all_assets}
+    assets = sorted([a for a in all_assets if a["name"].endswith(".mp4")], key=_clip_sort_key)
     if delete_after_upload:
         assets = [a for a in assets if not a["name"].lower().startswith("videoplayback")]
     if clip_file and clip_file.lower() != "all":
@@ -191,7 +216,15 @@ def main() -> None:
     uploaded_count = 0
     for idx, asset in enumerate(assets, start=1):
         name = asset["name"]
+        stem = Path(name).stem
         video_url = asset["browser_download_url"]
+        thumb_name = None
+        for ext in (".jpg", ".jpeg", ".png"):
+            candidate = f"{stem}{ext}"
+            if candidate in asset_names:
+                thumb_name = candidate
+                break
+
         part_match = re.match(r"part_(\d+)_", name)
         clip_match = re.match(r"clip_(\d+)_", name)
         if max_uploads > 0 and part_match:
@@ -205,8 +238,15 @@ def main() -> None:
 
         if platform in ("youtube", "both"):
             local_path = download_asset(tag, name, dl_dir)
+            thumb_path = download_asset(tag, thumb_name, dl_dir) if thumb_name else None
+            if thumb_path is None:
+                for ext in (".jpg", ".jpeg", ".png"):
+                    local_thumb = Path(".github/assets/thumbnails") / f"{stem}{ext}"
+                    if local_thumb.is_file():
+                        thumb_path = local_thumb
+                        break
             try:
-                upload_youtube(local_path, title, description, privacy, tags=tags)
+                upload_youtube(local_path, title, description, privacy, tags=tags, thumbnail_path=thumb_path)
             except Exception as exc:
                 if "uploadLimitExceeded" in str(exc) and delete_after_upload:
                     remaining = total_pending - uploaded_count
@@ -223,6 +263,8 @@ def main() -> None:
         uploaded_count += 1
         if delete_after_upload:
             delete_asset(tag, name)
+            if thumb_name:
+                delete_asset(tag, thumb_name)
 
 
 if __name__ == "__main__":
