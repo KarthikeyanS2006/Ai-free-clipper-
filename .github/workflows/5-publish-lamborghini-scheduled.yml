@@ -1,34 +1,30 @@
-name: 5. Scheduled Publish Pending Clips (lamborghini-clips)
+name: 5. Scheduled Publish Pending Clips (4-4.5h gap)
 
 on:
   schedule:
-    # Spaced 2.5 hours apart (with a 4h overnight gap: 01:30 AM -> 05:30 AM IST)
-    # 05:30 AM, 08:00 AM, 10:30 AM, 01:00 PM, 03:30 PM, 06:00 PM, 08:30 PM, 11:00 PM, 01:30 AM IST
+    # Spaced 4 to 4.5 hours apart during waking hours in India:
+    # 05:30 AM, 10:00 AM (4.5h), 02:30 PM (4.5h), 06:30 PM (4.0h), 11:00 PM IST (4.5h)
     - cron: "0 0 * * *"
-    - cron: "30 2 * * *"
-    - cron: "0 5 * * *"
-    - cron: "30 7 * * *"
-    - cron: "0 10 * * *"
-    - cron: "30 12 * * *"
-    - cron: "0 15 * * *"
+    - cron: "30 4 * * *"
+    - cron: "0 9 * * *"
+    - cron: "0 13 * * *"
     - cron: "30 17 * * *"
-    - cron: "0 20 * * *"
   workflow_dispatch:
     inputs:
       clips_tag:
-        description: "Release tag containing pending clips"
-        required: true
-        default: "lamborghini-clips"
+        description: "Release tag to publish (blank = auto: lamborghini-clips then tamil-clips)"
+        required: false
+        default: ""
         type: string
       title:
-        description: "Title prefix for the YouTube Shorts"
-        required: true
-        default: "Lamborghini Rebuild"
+        description: "Title prefix override (blank = auto per release)"
+        required: false
+        default: ""
         type: string
       description:
-        description: "Description / hashtags"
+        description: "Description / hashtags override (blank = auto per release)"
         required: false
-        default: "#Shorts #Lamborghini #CarRebuild"
+        default: ""
         type: string
       privacy:
         description: "YouTube privacy status"
@@ -40,7 +36,7 @@ on:
           - unlisted
           - public
       max_uploads:
-        description: "Max clips to upload per run (1 = one Short every 2.5 hrs)"
+        description: "Max clips to upload per run (1 = one Short every 4-4.5 hrs)"
         required: true
         default: "1"
         type: string
@@ -55,19 +51,57 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check for pending clips
+      - name: Find next pending clip release
         id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CLIPS_TAG: ${{ inputs.clips_tag || 'lamborghini-clips' }}
+          OVERRIDE_TAG: "${{ inputs.clips_tag }}"
+          OVERRIDE_TITLE: "${{ inputs.title }}"
+          OVERRIDE_DESC: "${{ inputs.description }}"
         run: |
-          COUNT=$(gh release view "$CLIPS_TAG" --json assets -q '[.assets[] | select(.name | endswith(".mp4"))] | length' 2>/dev/null || echo "0")
-          echo "Pending .mp4 clips in '$CLIPS_TAG': $COUNT"
-          if [ "$COUNT" -gt 0 ]; then
-            echo "has_clips=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$OVERRIDE_TAG" ]; then
+            TAGS="$OVERRIDE_TAG"
           else
-            echo "has_clips=false" >> "$GITHUB_OUTPUT"
+            TAGS="lamborghini-clips tamil-clips"
           fi
+
+          SELECTED_TAG=""
+          for tag in $TAGS; do
+            COUNT=$(gh release view "$tag" --json assets -q '[.assets[] | select((.name | endswith(".mp4")) and (.name | ascii_downcase | startswith("videoplayback") | not))] | length' 2>/dev/null || echo "0")
+            echo "Pending Shorts in '$tag': $COUNT"
+            if [ "$COUNT" -gt 0 ]; then
+              SELECTED_TAG="$tag"
+              break
+            fi
+          done
+
+          if [ -z "$SELECTED_TAG" ]; then
+            echo "No pending Shorts left to publish."
+            echo "has_clips=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$OVERRIDE_TITLE" ]; then
+            POST_TITLE="$OVERRIDE_TITLE"
+          elif [ "$SELECTED_TAG" = "tamil-clips" ]; then
+            POST_TITLE="Tamil Highlight"
+          else
+            POST_TITLE="Lamborghini Rebuild"
+          fi
+
+          if [ -n "$OVERRIDE_DESC" ]; then
+            POST_DESCRIPTION="$OVERRIDE_DESC"
+          elif [ "$SELECTED_TAG" = "tamil-clips" ]; then
+            POST_DESCRIPTION="#Shorts #Tamil #TamilShorts"
+          else
+            POST_DESCRIPTION="#Shorts #Lamborghini #CarRebuild"
+          fi
+
+          echo "Selected release: $SELECTED_TAG ($POST_TITLE)"
+          echo "has_clips=true" >> "$GITHUB_OUTPUT"
+          echo "clips_tag=$SELECTED_TAG" >> "$GITHUB_OUTPUT"
+          echo "post_title=$POST_TITLE" >> "$GITHUB_OUTPUT"
+          echo "post_description=$POST_DESCRIPTION" >> "$GITHUB_OUTPUT"
 
       - name: Install Python dependencies
         if: steps.check.outputs.has_clips == 'true'
@@ -79,11 +113,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          CLIPS_TAG: ${{ inputs.clips_tag || 'lamborghini-clips' }}
+          CLIPS_TAG: "${{ steps.check.outputs.clips_tag }}"
           CLIP_FILE: "all"
           PLATFORM: "youtube"
-          POST_TITLE: "${{ inputs.title || 'Lamborghini Rebuild' }}"
-          POST_DESCRIPTION: "${{ inputs.description || '#Shorts #Lamborghini #CarRebuild' }}"
+          POST_TITLE: "${{ steps.check.outputs.post_title }}"
+          POST_DESCRIPTION: "${{ steps.check.outputs.post_description }}"
           YOUTUBE_PRIVACY: "${{ inputs.privacy || 'public' }}"
           DELETE_AFTER_UPLOAD: "true"
           MAX_UPLOADS: "${{ inputs.max_uploads || '1' }}"

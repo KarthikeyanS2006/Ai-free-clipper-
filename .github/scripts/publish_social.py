@@ -149,6 +149,8 @@ def main() -> None:
     max_uploads = int(os.environ.get("MAX_UPLOADS", "0") or "0")
 
     assets = sorted(get_release_assets(repo, tag, token), key=_clip_sort_key)
+    if delete_after_upload:
+        assets = [a for a in assets if not a["name"].lower().startswith("videoplayback")]
     if clip_file and clip_file.lower() != "all":
         assets = [a for a in assets if a["name"] == clip_file]
     if not assets:
