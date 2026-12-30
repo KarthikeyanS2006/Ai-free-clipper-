@@ -28,7 +28,7 @@ def download_asset(tag: str, name: str, out_dir: Path) -> Path:
     return out_dir / name
 
 
-def upload_youtube(file_path: Path, title: str, description: str, privacy: str) -> None:
+def upload_youtube(file_path: Path, title: str, description: str, privacy: str, tags: list[str] | None = None) -> None:
     client_id = os.environ.get("YOUTUBE_CLIENT_ID")
     client_secret = os.environ.get("YOUTUBE_CLIENT_SECRET")
     refresh_token = os.environ.get("YOUTUBE_REFRESH_TOKEN")
@@ -53,12 +53,29 @@ def upload_youtube(file_path: Path, title: str, description: str, privacy: str) 
     )
     youtube = build("youtube", "v3", credentials=creds)
 
+    snippet: dict = {
+        "title": title[:100],
+        "description": description,
+        "categoryId": "22",
+    }
+    if tags:
+        # YouTube enforces a 500-character total limit across all tags.
+        clean_tags: list[str] = []
+        total_len = 0
+        for raw in tags:
+            t = raw.strip().lstrip("#")
+            if not t:
+                continue
+            cost = len(t) + (1 if clean_tags else 0)
+            if total_len + cost > 480:
+                break
+            clean_tags.append(t)
+            total_len += cost
+        if clean_tags:
+            snippet["tags"] = clean_tags
+
     body = {
-        "snippet": {
-            "title": title[:100],
-            "description": description,
-            "categoryId": "22",
-        },
+        "snippet": snippet,
         "status": {
             "privacyStatus": privacy,
             "selfDeclaredMadeForKids": False,
@@ -69,7 +86,11 @@ def upload_youtube(file_path: Path, title: str, description: str, privacy: str) 
     response = None
     while response is None:
         _, response = req.next_chunk()
-    print(f"Uploaded to YouTube: https://youtube.com/shorts/{response['id']}")
+    is_short = "#shorts" in description.lower()
+    if is_short:
+        print(f"Uploaded to YouTube: https://youtube.com/shorts/{response['id']}")
+    else:
+        print(f"Uploaded to YouTube: https://youtu.be/{response['id']}")
 
 
 def upload_instagram(video_url: str, caption: str) -> None:
@@ -132,7 +153,7 @@ def delete_asset(tag: str, name: str) -> None:
 
 
 def _clip_sort_key(asset: dict) -> tuple[int, str]:
-    match = re.match(r"clip_(\d+)_", asset["name"])
+    match = re.match(r"(?:clip|part)_(\d+)_", asset["name"])
     return (int(match.group(1)), asset["name"]) if match else (10**9, asset["name"])
 
 
@@ -144,6 +165,8 @@ def main() -> None:
     platform = os.environ["PLATFORM"]
     base_title = os.environ["POST_TITLE"].strip()
     description = os.environ.get("POST_DESCRIPTION", "").strip()
+    raw_tags = os.environ.get("POST_TAGS", "").strip()
+    tags = [t.strip() for t in raw_tags.split(",") if t.strip()] if raw_tags else []
     privacy = os.environ.get("YOUTUBE_PRIVACY", "private")
     delete_after_upload = os.environ.get("DELETE_AFTER_UPLOAD", "false").lower() == "true"
     max_uploads = int(os.environ.get("MAX_UPLOADS", "0") or "0")
@@ -169,9 +192,12 @@ def main() -> None:
     for idx, asset in enumerate(assets, start=1):
         name = asset["name"]
         video_url = asset["browser_download_url"]
-        match = re.match(r"clip_(\d+)_", name)
-        if max_uploads > 0 and match:
-            title = f"{base_title} #{match.group(1)}"
+        part_match = re.match(r"part_(\d+)_", name)
+        clip_match = re.match(r"clip_(\d+)_", name)
+        if max_uploads > 0 and part_match:
+            title = f"{base_title} Part {int(part_match.group(1))}"
+        elif max_uploads > 0 and clip_match:
+            title = f"{base_title} #{int(clip_match.group(1))}"
         else:
             title = base_title if len(assets) == 1 else f"{base_title} #{idx}"
         caption = f"{title}\n\n{description}".strip()
@@ -180,7 +206,7 @@ def main() -> None:
         if platform in ("youtube", "both"):
             local_path = download_asset(tag, name, dl_dir)
             try:
-                upload_youtube(local_path, title, description, privacy)
+                upload_youtube(local_path, title, description, privacy, tags=tags)
             except Exception as exc:
                 if "uploadLimitExceeded" in str(exc) and delete_after_upload:
                     remaining = total_pending - uploaded_count

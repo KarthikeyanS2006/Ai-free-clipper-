@@ -1,0 +1,243 @@
+name: 6. Generate 45 Shorts & 20-Min Long Videos
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_release:
+        description: "Release tag containing the uploaded source video"
+        required: true
+        default: "Uplode"
+        type: string
+      source_file:
+        description: "Exact source .mp4 filename in the release"
+        required: true
+        default: "videoplayback.3.mp4"
+        type: string
+      shorts_tag:
+        description: "Output release tag for the 45 vertical Shorts"
+        required: true
+        default: "billionaire-shorts"
+        type: string
+      long_tag:
+        description: "Output release tag for the 20-minute long video parts"
+        required: true
+        default: "billionaire-long"
+        type: string
+      long_parts:
+        description: "Number of ~20-minute long parts to split into"
+        required: true
+        default: "6"
+        type: string
+      clips_per_batch:
+        description: "Shorts per batch (5 batches x 9 = 45 Shorts; 1 to 10)"
+        required: true
+        default: "9"
+        type: string
+      seconds:
+        description: "Short clip length in seconds (15 to 60)"
+        required: true
+        default: "30"
+        type: string
+      caption_language:
+        description: "Caption language"
+        required: true
+        default: "English"
+        type: choice
+        options:
+          - English
+          - Hindi
+          - Urdu
+          - same
+
+permissions:
+  contents: write
+
+jobs:
+  split-long-videos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Ensure output releases exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHORTS_TAG: ${{ inputs.shorts_tag || 'billionaire-shorts' }}
+          LONG_TAG: ${{ inputs.long_tag || 'billionaire-long' }}
+        run: |
+          if ! gh release view "$SHORTS_TAG" >/dev/null 2>&1; then
+            gh release create "$SHORTS_TAG" --title "Generated Shorts ($SHORTS_TAG)" --notes "45 vertical 1080x1920 Shorts generated from videoplayback.3.mp4 (scheduled after lamborghini-clips and tamil-clips)."
+          fi
+          if ! gh release view "$LONG_TAG" >/dev/null 2>&1; then
+            gh release create "$LONG_TAG" --title "Generated 20-Min Videos ($LONG_TAG)" --notes "~20-minute full parts split from videoplayback.3.mp4 (scheduled after billionaire-shorts)."
+          fi
+
+      - name: Download source video
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SRC_TAG: ${{ inputs.source_release || 'Uplode' }}
+          SRC_FILE: ${{ inputs.source_file || 'videoplayback.3.mp4' }}
+        run: |
+          mkdir -p source_video long_parts
+          gh release download "$SRC_TAG" --pattern "$SRC_FILE" --dir source_video --clobber
+          ls -lh "source_video/$SRC_FILE"
+
+      - name: Split into ~20-minute parts
+        env:
+          SRC_FILE: ${{ inputs.source_file || 'videoplayback.3.mp4' }}
+          LONG_PARTS: ${{ inputs.long_parts || '6' }}
+        run: |
+          python3 - <<'PY'
+          import math, os, subprocess
+
+          src = os.path.join("source_video", os.environ["SRC_FILE"])
+          parts = max(1, int(os.environ["LONG_PARTS"]))
+          probe = subprocess.check_output(
+              ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+               "-of", "default=noprint_wrappers=1:nokey=1", src],
+              text=True,
+          ).strip()
+          total_dur = float(probe)
+          seg_dur = total_dur / parts
+          print(f"Total duration: {total_dur:.1f}s ({total_dur/60:.2f} min) -> {parts} parts of ~{seg_dur/60:.2f} min each")
+
+          for idx in range(parts):
+              start = idx * seg_dur
+              out = os.path.join("long_parts", f"part_{idx + 1:02d}_20min.mp4")
+              cmd = ["ffmpeg", "-y", "-ss", f"{start:.2f}", "-i", src]
+              if idx < parts - 1:
+                  cmd += ["-t", f"{seg_dur:.2f}"]
+              cmd += ["-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", out]
+              print(f"Creating {out} (start={start/60:.2f}m)")
+              subprocess.run(cmd, check=True)
+          PY
+          ls -lh long_parts/
+
+      - name: Upload 20-minute parts to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LONG_TAG: ${{ inputs.long_tag || 'billionaire-long' }}
+        run: |
+          gh release upload "$LONG_TAG" long_parts/*.mp4 --clobber
+          echo "Uploaded long video parts to release: $LONG_TAG"
+
+  generate-shorts:
+    needs: split-long-videos
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - batch: 1
+            start_minute: 0
+            end_minute: 26
+          - batch: 2
+            start_minute: 26
+            end_minute: 52
+          - batch: 3
+            start_minute: 52
+            end_minute: 78
+          - batch: 4
+            start_minute: 78
+            end_minute: 104
+          - batch: 5
+            start_minute: 104
+            end_minute: 129
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare FREE AI CLIPPER
+        run: |
+          if [ ! -d "FREE AI CLIPPER/.agents" ]; then
+            python3 -c "import zipfile; zipfile.ZipFile('free-ai-clipper-kit.zip').extractall('.')"
+          fi
+
+      - name: Download source video
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SRC_TAG: ${{ inputs.source_release || 'Uplode' }}
+          SRC_FILE: ${{ inputs.source_file || 'videoplayback.3.mp4' }}
+        run: |
+          gh release download "$SRC_TAG" --pattern "$SRC_FILE" --dir "FREE AI CLIPPER" --clobber
+          ls -lh "FREE AI CLIPPER/$SRC_FILE"
+
+      - name: Write job.json for batch ${{ matrix.batch }}
+        env:
+          SRC_FILE: ${{ inputs.source_file || 'videoplayback.3.mp4' }}
+          CLIPS: ${{ inputs.clips_per_batch || '9' }}
+          SECONDS_LEN: ${{ inputs.seconds || '30' }}
+          LANG: ${{ inputs.caption_language || 'English' }}
+          START_MIN: ${{ matrix.start_minute }}
+          END_MIN: ${{ matrix.end_minute }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          clips = max(1, min(10, int(os.environ["CLIPS"])))
+          job = {
+              "file": os.environ["SRC_FILE"],
+              "clips": clips,
+              "seconds": int(os.environ["SECONDS_LEN"]),
+              "captions": True,
+              "caption_language": os.environ["LANG"],
+              "start_minute": float(os.environ["START_MIN"]),
+              "end_minute": float(os.environ["END_MIN"]),
+          }
+          with open("FREE AI CLIPPER/job.json", "w", encoding="utf-8") as f:
+              json.dump(job, f, indent=2)
+          print("Wrote job.json:", job)
+          PY
+
+      - name: Run FREE AI CLIPPER (batch ${{ matrix.batch }})
+        working-directory: FREE AI CLIPPER
+        env:
+          BATCH_NUM: ${{ matrix.batch }}
+          CLIPS_PER_BATCH: ${{ inputs.clips_per_batch || '9' }}
+        run: |
+          sh .agents/skills/free-ai-clipper/start.sh
+          for i in $(seq 1 180); do
+            if grep -qE '^(DONE|ERROR)' clips/clipper.log 2>/dev/null; then
+              cat clips/clipper.log
+              if grep -q '^ERROR' clips/clipper.log; then
+                exit 1
+              fi
+              break
+            fi
+            sleep 15
+          done
+          python3 - <<'PY'
+          import glob, os, re, shutil
+
+          batch = int(os.environ["BATCH_NUM"])
+          per_batch = max(1, min(10, int(os.environ["CLIPS_PER_BATCH"])))
+          offset = (batch - 1) * per_batch
+          out_dir = "../output_clips"
+          os.makedirs(out_dir, exist_ok=True)
+
+          files = sorted(glob.glob("clips/**/*.mp4", recursive=True))
+          for fallback_idx, path in enumerate(files, start=1):
+              base = os.path.basename(path)
+              m = re.match(r"clip_(\d+)_(.*)$", base)
+              if m:
+                  local_num = int(m.group(1))
+                  rest = m.group(2)
+              else:
+                  local_num = fallback_idx
+                  rest = base
+              global_num = offset + local_num
+              dest = os.path.join(out_dir, f"clip_{global_num:02d}_{rest}")
+              shutil.copy2(path, dest)
+              print(f"Copied {base} -> {os.path.basename(dest)}")
+          PY
+          ls -lh ../output_clips/
+
+      - name: Upload batch ${{ matrix.batch }} Shorts to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHORTS_TAG: ${{ inputs.shorts_tag || 'billionaire-shorts' }}
+        run: |
+          gh release upload "$SHORTS_TAG" output_clips/*.mp4 --clobber
+          echo "Uploaded batch ${{ matrix.batch }} clips to release: $SHORTS_TAG"
