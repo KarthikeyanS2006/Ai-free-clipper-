@@ -55,7 +55,12 @@ permissions:
 jobs:
   split-long-videos:
     runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Install ffmpeg
         run: |
           sudo apt-get update
