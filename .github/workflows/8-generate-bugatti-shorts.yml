@@ -1,0 +1,138 @@
+name: 8. Generate 10 Bugatti Chiron Shorts
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_release:
+        description: "Release tag containing the uploaded source video"
+        required: true
+        default: "Uplode"
+        type: string
+      source_file:
+        description: "Exact source .mp4 filename in the release"
+        required: true
+        default: "videoplayback.mp4"
+        type: string
+      output_tag:
+        description: "Output release tag for the 10 vertical Shorts"
+        required: true
+        default: "bugatti-shorts"
+        type: string
+      clips:
+        description: "Number of Shorts to generate (1 to 10)"
+        required: true
+        default: "10"
+        type: string
+      seconds:
+        description: "Short clip length in seconds (15 to 60)"
+        required: true
+        default: "30"
+        type: string
+      caption_language:
+        description: "Caption language"
+        required: true
+        default: "English"
+        type: choice
+        options:
+          - English
+          - Hindi
+          - Urdu
+          - same
+
+permissions:
+  contents: write
+
+jobs:
+  generate-bugatti-shorts:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare FREE AI CLIPPER
+        run: |
+          if [ ! -d "FREE AI CLIPPER/.agents" ]; then
+            python3 -c "import zipfile; zipfile.ZipFile('free-ai-clipper-kit.zip').extractall('.')"
+          fi
+
+      - name: Download source video from Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SRC_TAG: ${{ inputs.source_release || 'Uplode' }}
+          SRC_FILE: ${{ inputs.source_file || 'videoplayback.mp4' }}
+        run: |
+          gh release download "$SRC_TAG" --pattern "$SRC_FILE" --dir "FREE AI CLIPPER" --clobber
+          ls -lh "FREE AI CLIPPER/$SRC_FILE"
+
+      - name: Write job.json
+        env:
+          SRC_FILE: ${{ inputs.source_file || 'videoplayback.mp4' }}
+          CLIPS: ${{ inputs.clips || '10' }}
+          SECONDS_LEN: ${{ inputs.seconds || '30' }}
+          LANG: ${{ inputs.caption_language || 'English' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          clips = max(1, min(10, int(os.environ["CLIPS"])))
+          job = {
+              "file": os.environ["SRC_FILE"],
+              "clips": clips,
+              "seconds": int(os.environ["SECONDS_LEN"]),
+              "captions": True,
+              "caption_language": os.environ["LANG"],
+              "start_minute": 0,
+              "end_minute": 0,
+          }
+          with open("FREE AI CLIPPER/job.json", "w", encoding="utf-8") as f:
+              json.dump(job, f, indent=2)
+          print("Wrote job.json:", job)
+          PY
+
+      - name: Run FREE AI CLIPPER (10 Shorts)
+        working-directory: FREE AI CLIPPER
+        run: |
+          sh .agents/skills/free-ai-clipper/start.sh
+          for i in $(seq 1 180); do
+            if grep -qE '^(DONE|ERROR)' clips/clipper.log 2>/dev/null; then
+              cat clips/clipper.log
+              if grep -q '^ERROR' clips/clipper.log; then
+                exit 1
+              fi
+              break
+            fi
+            sleep 15
+          done
+          python3 - <<'PY'
+          import glob, os, re, shutil
+
+          out_dir = "../output_clips"
+          os.makedirs(out_dir, exist_ok=True)
+          files = sorted(glob.glob("clips/**/*.mp4", recursive=True))
+          for fallback_idx, path in enumerate(files, start=1):
+              base = os.path.basename(path)
+              m = re.match(r"clip_(\d+)_(.*)$", base)
+              if m:
+                  num = int(m.group(1))
+                  rest = m.group(2)
+              else:
+                  num = fallback_idx
+                  rest = base
+              dest = os.path.join(out_dir, f"clip_{num:02d}_{rest}")
+              shutil.copy2(path, dest)
+              print(f"Copied {base} -> {os.path.basename(dest)}")
+          PY
+          ls -lh ../output_clips/
+
+      - name: Upload 10 Shorts to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OUT_TAG: ${{ inputs.output_tag || 'bugatti-shorts' }}
+        run: |
+          if ! gh release view "$OUT_TAG" >/dev/null 2>&1; then
+            gh release create "$OUT_TAG" --title "Generated Shorts ($OUT_TAG)" --notes "10 vertical 1080x1920 Shorts generated from videoplayback.mp4 (Mat Armstrong - I Bought a Bugatti Chiron That Shouldn't Exist). Scheduled after billionaire-shorts."
+          fi
+          gh release upload "$OUT_TAG" output_clips/*.mp4 --clobber
+          echo "Uploaded generated Shorts to release: $OUT_TAG"

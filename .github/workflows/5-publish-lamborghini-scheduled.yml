@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       clips_tag:
-        description: "Release tag to publish (blank = auto: lamborghini-clips -> tamil-clips -> billionaire-shorts -> billionaire-long)"
+        description: "Release tag to publish (blank = auto: lamborghini-clips -> tamil-clips -> billionaire-shorts -> bugatti-shorts)"
         required: false
         default: ""
         type: string
@@ -68,7 +68,7 @@ jobs:
           if [ -n "$OVERRIDE_TAG" ]; then
             TAGS="$OVERRIDE_TAG"
           else
-            TAGS="lamborghini-clips tamil-clips billionaire-shorts"
+            TAGS="lamborghini-clips tamil-clips billionaire-shorts bugatti-shorts"
           fi
 
           SELECTED_TAG=""
@@ -131,6 +131,18 @@ jobs:
               "" \
               "#BecomingBillionaire #BillionaireAt20 #Below20Billionaire #Above20Billionaire #FirstCrore #GoodDeeds #Discipline #SelfDiscipline #Entrepreneurship #StartupIndia #BusinessIdeas #MakeMoney #RajivTalreja #AyushWadhwa #AyushShukla #QuantumLeap #OWLED #FinnetMedia #BusinessGrowth #ThinkSchool #YoungBillionaire #Motivation #WealthBuilding #MSME #FullVideo")"
             POST_TAGS="becoming billionaire, billionaire at 20, below 20 billionaire, above 20 billionaire, good deeds, discipline, self discipline, first crore, 20s and broke, make your first 1 crore, Rajiv Talreja, Ayush Wadhwa, Ayush Shukla, Think School, startup india, entrepreneurship, business growth, wealth building, billionaire mindset, young entrepreneur, motivation, full video"
+          elif [ "$SELECTED_TAG" = "bugatti-shorts" ]; then
+            POST_TITLE="I Bought a Bugatti Chiron That Shouldn't Exist | Mat Armstrong Rebuilding Bugatti"
+            POST_DESCRIPTION="$(printf '%s\n' \
+              "I BOUGHT A BUGATTI CHIRON THAT SHOULDN'T EXIST — Mat Armstrong Rebuilding Bugatti!" \
+              "" \
+              "Whilst we were in Miami rebuilding Alex's Bugatti Chiron I had an email which I thought was a hoax about a pre-production Bugatti which was for sale. Issue is it wasn't running and the VIN's had been scratched off. I took the risk to fly out to check it out & ended up buying it... Now it's the challenge to get it back on the road!" \
+              "" \
+              "Original Video: Mat Armstrong (@MatArmstrongbmx)" \
+              "Source: https://youtu.be/dALa69Qg_fA" \
+              "" \
+              "#Shorts #MatArmstrong #Bugatti #BugattiChiron #RebuildingBugatti #PreProductionBugatti #SupercarRebuild #CarRebuild #Hypercar #BugattiRebuild #CarRestoration #Supercars #Automotive")"
+            POST_TAGS="Mat Armstrong, rebuilding bugatti, bugatti chiron, I bought a bugatti chiron that shouldnt exist, pre production bugatti, bugatti rebuild, supercar rebuild, car rebuild, hypercar, car restoration, supercars, matarmstrongbmx, shorts"
           else
             POST_TITLE="Lamborghini Rebuild"
             POST_DESCRIPTION="#Shorts #Lamborghini #CarRebuild"
